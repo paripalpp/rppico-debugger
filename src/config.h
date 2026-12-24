@@ -9,6 +9,9 @@
 #define PIN_VTREF     29  /* VTref を 1/2 に分圧して入力 (GP26..29) */
 #define VTREF_ADC_CH  (PIN_VTREF - 26)
 #define PIN_LED       25  /* Pico の基板 LED */
+/* 保存したイメージを書き込むボタン (押すと Low)。WeAct RP2040 の KEY は GP23。
+ * 無印の Pico の GP23 は電源回路につながっているので、別のピンに外付けすること。 */
+#define PIN_BUTTON    23
 #define BRIDGE_UART   uart1
 
 /* 信号は 3.3V 固定なので、この範囲外の VTref では駆動しない */
@@ -31,7 +34,13 @@
 #define MSC_SWD_HZ           4000000u
 #define MSC_HEX_TIMEOUT_MS   5000u
 #define MSC_BIN_TIMEOUT_MS   2000u
-#define MSC_REMOUNT_QUIET_MS 500u
+#define MSC_REMOUNT_QUIET_MS 2000u
+
+#define BUTTON_DEBOUNCE_MS   30u
+#define LED_RESULT_MS        2000u
+/* イメージ保存領域: 2MB フラッシュの後ろ 512KB と、その手前のヘッダ 1 セクタ */
+#define STORE_HEADER_OFFSET  0x17f000u
+#define STORE_DATA_OFFSET    0x180000u
 
 #define SWD_DEFAULT_HZ   1000000u
 

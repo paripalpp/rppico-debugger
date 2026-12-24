@@ -181,4 +181,27 @@ const char *g4_end(bool ok) {
     return err;
 }
 
+const char *g4_flush(void) { return flush(); }
+
+void g4_touched_blocks(uint8_t map[32]) {
+    memset(map, 0, 32);
+    if (!g4.page_size) return;
+    unsigned per_page = g4.page_size / 2048u;
+    for (unsigned b = 0; b < 256; b++) {
+        unsigned page = b / per_page;
+        if (g4.erased[page / 8] & (1u << (page % 8))) map[b / 8] |= (uint8_t)(1u << (b % 8));
+    }
+}
+
+const char *g4_read(uint32_t addr, uint8_t *data, uint32_t len) {
+    for (uint32_t i = 0; i < len; i += 8) {
+        uint32_t lo, hi;
+        if (!(i % 1024u)) io_busy();
+        TRY(target_read64(addr + i, &lo, &hi));
+        memcpy(data + i, &lo, 4);
+        memcpy(data + i + 4, &hi, 4);
+    }
+    return NULL;
+}
+
 uint32_t g4_bytes_written(void) { return g4.written; }

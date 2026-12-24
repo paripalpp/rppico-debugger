@@ -8,6 +8,7 @@
 #include "config.h"
 #include "dap.h"
 #include "flasher.h"
+#include "image_store.h"
 #include "probe_io.h"
 #include "swd.h"
 #include "vfat.h"
@@ -99,9 +100,72 @@ const char *io_serial(void) { return "0"; }
 bool dap_is_connected(void) { return false; }
 void dap_set_locked(bool on) { if (on) locked_seen = 1; }
 
-/* ---- テスト ---- */
+static uint8_t store[0x200000];
+static int button, result = -1, store_writes;
+bool io_button(void) { return button; }
+void io_result(bool ok) { result = ok; }
+const uint8_t *io_store_ptr(uint32_t o) { return store + o; }
+void io_store_erase(uint32_t o, uint32_t n) {
+    assert(!(o % 4096) && !(n % 4096) && o >= STORE_HEADER_OFFSET && o + n <= sizeof store);
+    memset(store + o, 0xff, n);
+}
+void io_store_program(uint32_t o, const uint8_t *d, uint32_t n) {
+    assert(!(o % 256) && !(n % 256) && o >= STORE_HEADER_OFFSET && o + n <= sizeof store);
+    for (uint32_t i = 0; i < n; i++) assert(store[o + i] == 0xff);
+    memcpy(store + o, d, n);
+    store_writes++;
+}
+
 static uint32_t now = 1000;
 
+/* ボタンを一度離してから押す */
+static void press(void) {
+    for (int level = 0; level < 2; level++) {
+        button = level;
+        flasher_task(now += 1);
+        flasher_task(now += 100);
+    }
+    button = 0;            /* 離した状態も認識させる */
+    flasher_task(now += 1);
+    flasher_task(now += 100);
+}
+
+/* 長いファイル名つきのディレクトリセクタを書く (Linux と同じ並び) */
+static void long_entry(const uint16_t *name, unsigned len, const char *sfn, uint32_t size) {
+    static const uint8_t at[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+    uint8_t sec[512] = {0}, sum = 0;
+    for (int i = 0; i < 11; i++) sum = (uint8_t)(((sum & 1) << 7) + (sum >> 1) + (uint8_t)sfn[i]);
+    unsigned count = (len + 12) / 13;
+    for (unsigned k = 0; k < count; k++) {
+        unsigned seq = count - k;
+        uint8_t *e = sec + 32 * k;
+        e[0] = (uint8_t)(seq | (k ? 0 : 0x40));
+        e[11] = 0x0f;
+        e[13] = sum;
+        for (unsigned i = 0; i < 13; i++) {
+            unsigned p = (seq - 1) * 13 + i;
+            uint16_t c = p < len ? name[p] : p == len ? 0 : 0xffff;
+            e[at[i]] = (uint8_t)c;
+            e[at[i] + 1] = (uint8_t)(c >> 8);
+        }
+    }
+    uint8_t *e = sec + 32 * count;
+    memcpy(e, sfn, 11);
+    e[26] = 3;
+    memcpy(e + 28, &size, 4);
+    flasher_sector(VFAT_ROOT_LBA, sec, ++now);
+}
+
+static void ascii_entry(const char *name, const char *sfn) {
+    uint16_t w[64];
+    unsigned n = 0;
+    while (name[n]) { w[n] = (uint8_t)name[n]; n++; }
+    long_entry(w, n, sfn, 1234);
+}
+
+#define SHOWS(s) (strstr(flasher_status(), "File: " s "\r\n") != NULL)
+
+/* ---- テスト ---- */
 static void reset_target(void) {
     memset(&t, 0, sizeof t);
     t.cr = 1u << 31;
@@ -114,8 +178,8 @@ static void reset_target(void) {
 static void settle(void) {
     now += 10000;
     flasher_task(now);
-    now += 10000;
-    flasher_take_remount(now);
+    flasher_take_remount(now += 10000); /* 待ち時間の数え直し */
+    flasher_take_remount(now += 10000);
 }
 
 static void copy_file(const uint8_t *p, size_t len) {
@@ -156,6 +220,7 @@ static size_t make_hex(unsigned upper) {
 }
 
 int main(int argc, char **argv) {
+    memset(store, 0xff, sizeof store);
     if (argc > 1) {
         FILE *fp = fopen(argv[1], "rb");
         assert(fp);
@@ -261,6 +326,112 @@ int main(int argc, char **argv) {
     assert(sec[510] == 0x55 && sec[511] == 0xaa);
     vfat_read(VFAT_ROOT_LBA, sec, "hello");
     assert(!memcmp(sec + 32, "STATUS  TXT", 11) && sec[32 + 28] == 5);
+
+    /* 保存とボタン書き込み */
+    memset(store, 0xff, sizeof store);
+    settle();
+    reset_target();
+    press();
+    assert(FAIL_WITH("no saved image") && result == 0 && t.resets == 0);
+    settle();
+
+    reset_target();
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    assert(OK_STATUS() && result == 1 && store_size() == sizeof image);
+    settle();
+
+    reset_target();            /* 別の (中身が違う) ターゲット */
+    press();
+    assert(OK_STATUS() && result == 1 && !t.halted);
+    assert(!memcmp(flash, image, sizeof image) && flash[sizeof image] == 0xff && flash[3 * 2048] == 0x5a);
+    settle();
+
+    int before = store_writes; /* 同じ内容は書き直さない */
+    reset_target();
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    assert(OK_STATUS() && store_writes == before);
+    settle();
+
+    reset_target();            /* 書き込みに失敗しても保存内容は残る */
+    t.idcode = 0x468;
+    copy_file((const uint8_t *)hex, make_hex(0x0804));
+    assert(result == 0 && store_size() == sizeof image);
+    settle();
+
+    reset_target();            /* 単一バンク構成 (4KB ページ) で保存して書き戻す */
+    t.optr = 0xaa;
+    copy_file((const uint8_t *)hex, make_hex(0x0804));
+    settle();
+    reset_target();
+    press();
+    assert(OK_STATUS() && !memcmp(flash + FSIZE / 2, image, sizeof image) && flash[0] == 0x5a);
+    settle();
+
+    reset_target();            /* 押しっぱなしで繰り返さない */
+    button = 1;
+    flasher_task(now += 100);
+    flasher_task(now += 100);
+    int resets = t.resets;
+    flasher_task(now += 10000);
+    assert(resets == 2 && t.resets == resets);
+    button = 0;
+    settle();
+
+    store[STORE_DATA_OFFSET + FSIZE / 2] ^= 1; /* 壊れた保存内容は使わない */
+    assert(store_refresh() == 0);
+    reset_target();
+    press();
+    assert(FAIL_WITH("no saved image") && t.erases == 0);
+
+    /* ファイル名: 後から届く長い名前、ボタン書き込みでの表示 */
+    button = 0;
+    settle();
+    memset(store, 0xff, sizeof store);
+    store_refresh();
+    reset_target();
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    ascii_entry("STM_UNM_P2_ver.4.0.1.hex", "STM_UN~1HEX");
+    assert(OK_STATUS() && SHOWS("STM_UNM_P2_ver.4.0.1.hex"));
+    assert(!strcmp(store_name(), "STM_UNM_P2_ver.4.0.1.hex") && store_refresh());
+    settle();
+    reset_target();
+    press();
+    assert(OK_STATUS() && SHOWS("STM_UNM_P2_ver.4.0.1.hex"));
+    settle();
+
+    reset_target();            /* 同じ内容を別名で: 名前だけ更新。先に届く場合 */
+    ascii_entry("renamed firmware.hex", "RENAME~1HEX");
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    assert(SHOWS("renamed firmware.hex") && !strcmp(store_name(), "renamed firmware.hex"));
+    settle();
+
+    reset_target();            /* 日本語名 */
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    const uint16_t ja[] = {0x30c6, 0x30b9, 0x30c8, '.', 'h', 'e', 'x'};
+    long_entry(ja, 7, "TEST~1  HEX", 99);
+    assert(SHOWS("\xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88.hex"));
+    settle();
+
+    reset_target();            /* 短い名前だけ (小文字指定) */
+    {
+        uint8_t sec[512] = {0};
+        memcpy(sec, "APP     HEX", 11);
+        sec[12] = 0x18; sec[26] = 3; sec[28] = 9;
+        copy_file((const uint8_t *)hex, make_hex(0x0800));
+        flasher_sector(VFAT_ROOT_LBA, sec, ++now);
+    }
+    assert(SHOWS("app.hex"));
+    settle();
+
+    /* 書き込みに時間がかかっても、直後にはドライブを取り外さず名前を受け取る */
+    reset_target();
+    copy_file((const uint8_t *)hex, make_hex(0x0800));
+    assert(!flasher_take_remount(now += 4000));  /* 処理直後の最初の呼び出し */
+    assert(!flasher_take_remount(now += 1000));
+    ascii_entry("late.hex", "LATE    HEX");
+    assert(SHOWS("late.hex"));
+    assert(!flasher_take_remount(now += MSC_REMOUNT_QUIET_MS - 100));
+    assert(flasher_take_remount(now += 200));
 
     puts("OK: flash tests");
     return 0;

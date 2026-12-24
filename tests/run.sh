@@ -10,5 +10,5 @@ gcc -DGNDDET_REQUIRED=$req -std=c11 -g -Wall -Wextra -fsanitize=address,undefine
 "$out/test_dap"
 done
 gcc -std=c11 -g -Wall -Wextra -fsanitize=address,undefined -Isrc \
-    tests/test_flash.c src/flasher.c src/stm32g4.c src/target_swd.c src/vfat.c -o "$out/test_flash"
+    tests/test_flash.c src/flasher.c src/stm32g4.c src/target_swd.c src/vfat.c src/image_store.c -o "$out/test_flash"
 "$out/test_flash"

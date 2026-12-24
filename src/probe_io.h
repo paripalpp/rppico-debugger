@@ -15,4 +15,10 @@ void io_idle(void);                             /* 長い処理中に USB/UART �
 void io_led(uint8_t type, bool on);             /* 0=connect 1=running */
 const char *io_serial(void);
 void io_busy(void);                             /* 自前の書き込み中: LED と監視を更新 */
+void io_result(bool ok);                        /* 書き込み結果を LED で示す */
+bool io_button(void);                           /* 押されている間 true */
+/* プローブ自身のフラッシュ (イメージ保存用)。offset はフラッシュ先頭から。 */
+const uint8_t *io_store_ptr(uint32_t offset);
+void io_store_erase(uint32_t offset, uint32_t len);                  /* 4096 単位 */
+void io_store_program(uint32_t offset, const uint8_t *data, uint32_t len); /* 256 単位 */
 void io_activity(void);                         /* SWD 転送のパケットを受けた */

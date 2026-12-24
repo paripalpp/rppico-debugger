@@ -4,8 +4,10 @@
 #include "dap.h"
 #include "hardware/adc.h"
 #include "hardware/clocks.h"
+#include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/sync.h"
 #include "led.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -15,6 +17,8 @@
 #include "uart_bridge.h"
 
 #define SWD_PIO pio0
+
+_Static_assert(STORE_DATA_OFFSET + 0x80000u <= PICO_FLASH_SIZE_BYTES, "image store does not fit");
 
 static uint sm, offset;
 static bool connected;
@@ -170,6 +174,29 @@ void io_busy(void) {
     io_target_task(); /* tud_task は呼ばない (MSC コールバック内から使うため) */
 }
 
+void io_result(bool ok) {
+    led.busy = false;
+    led_result(&led, to_ms_since_boot(get_absolute_time()), ok);
+}
+
+bool io_button(void) { return !gpio_get(PIN_BUTTON); }
+
+const uint8_t *io_store_ptr(uint32_t offset) { return (const uint8_t *)(XIP_BASE + offset); }
+
+/* 消去・書き込み中はフラッシュから実行できないので割り込みを止める */
+void io_store_erase(uint32_t offset, uint32_t len) {
+    io_busy();
+    uint32_t irq = save_and_disable_interrupts();
+    flash_range_erase(offset, len);
+    restore_interrupts(irq);
+}
+
+void io_store_program(uint32_t offset, const uint8_t *data, uint32_t len) {
+    uint32_t irq = save_and_disable_interrupts();
+    flash_range_program(offset, data, len);
+    restore_interrupts(irq);
+}
+
 void io_idle(void) {
     io_target_task();
     tud_task();
@@ -196,6 +223,9 @@ void probe_io_init(void) {
     gpio_init(PIN_SWCLK);
     gpio_init(PIN_SWDIO);
     set_target_pulls(false);
+
+    gpio_init(PIN_BUTTON);
+    gpio_pull_up(PIN_BUTTON);
 
     gpio_init(PIN_GNDDET);
     gpio_pull_up(PIN_GNDDET);

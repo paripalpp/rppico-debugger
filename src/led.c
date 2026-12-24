@@ -15,7 +15,15 @@ void led_activity(led_t *l, uint32_t now_ms) {
     }
 }
 
+void led_result(led_t *l, uint32_t now_ms, bool ok) {
+    l->result = ok ? 1 : 2;
+    l->result_ms = now_ms;
+}
+
 bool led_state(led_t *l, uint32_t now_ms, bool gnd_warning, bool connected) {
+    if (l->result && now_ms - l->result_ms >= LED_RESULT_MS) l->result = 0;
+    if (l->result == 1) return true;                      /* 成功: 点灯 */
+    if (l->result == 2) return (now_ms % 100u) < 50u;     /* 失敗: 10Hz */
     if (l->busy && now_ms - l->busy_ms >= LED_HOLD_MS) l->busy = false;
     if (l->busy) return (now_ms % 200u) < 100u;          /* 5Hz */
     if (gnd_warning) {                                    /* 1 秒ごとに 2 回 */

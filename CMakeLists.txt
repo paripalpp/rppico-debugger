@@ -28,6 +28,7 @@ add_executable(swd_probe
     src/flasher.c
     src/vfat.c
     src/usb_msc.c
+    src/image_store.c
 )
 pico_generate_pio_header(swd_probe ${CMAKE_CURRENT_LIST_DIR}/src/swd.pio)
 target_include_directories(swd_probe PRIVATE src)
@@ -39,6 +40,8 @@ target_link_libraries(swd_probe
     hardware_clocks
     hardware_uart
     hardware_adc
+    hardware_flash
+    hardware_sync
     tinyusb_device
 )
 pico_add_extra_outputs(swd_probe)

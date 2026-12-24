@@ -238,6 +238,13 @@ int main(void) {
         assert(led_state(&l, 10000u + 100u * i, true, false) == !(i & 1));
     assert(!led_state(&l, 10000u + LED_HOLD_MS, false, false));
 
+    led_t r = {0};
+    led_result(&r, 100, true);
+    assert(led_state(&r, 150, true, false));                  /* 成功表示が最優先 */
+    led_result(&r, 100, false);
+    assert(led_state(&r, 100, false, true) && !led_state(&r, 150, false, true));
+    assert(led_state(&r, 100 + LED_RESULT_MS, false, true));
+
     printf("OK: %d checks, %d SWD transfers\n", checks, t.transfers);
     return 0;
 }
