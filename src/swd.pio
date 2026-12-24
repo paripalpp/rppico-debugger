@@ -1,0 +1,26 @@
+; SWD 物理層。side-set = SWCLK, OUT/IN/PINDIRS = SWDIO。1 ビット = 4 PIO サイクル。
+; コマンドワード: [7:0] ビット数-1, [8] SWDIO 出力, [13:9] ジャンプ先
+.program swd
+.side_set 1 opt
+
+.wrap_target
+public next_cmd:
+    pull block              side 0
+    out x, 8
+    out pindirs, 1
+    out pc, 5
+
+public write_cmd:
+    pull block
+write_bit:
+    out pins, 1             side 0 [1]   ; Low 期間にデータを出す
+    jmp x-- write_bit       side 1 [1]   ; 立ち上がりでターゲットが取り込む
+.wrap
+
+public read_cmd:
+read_bit:
+    nop                     side 0 [1]
+    in pins, 1              side 1       ; 入力同期の遅れで Low 末尾の値を取る
+    jmp x-- read_bit        side 1
+    push block              side 0
+    jmp next_cmd
